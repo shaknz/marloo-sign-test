@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign Document — {{DOCUMENT_NAME}}</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      background: #525659;
+      color: #1a1a1a;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .header {
+      background: #fff;
+      border-bottom: 1px solid #e0e0e0;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+
+    .logo { font-size: 20px; font-weight: 700; letter-spacing: -0.5px; }
+    .logo span { color: #666; font-weight: 400; }
+
+    .doc-info { font-size: 13px; color: #666; text-align: right; }
+    .doc-info .name { font-weight: 600; color: #1a1a1a; }
+
+    .pdf-area {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px;
+      gap: 16px;
+    }
+
+    .page-wrapper {
+      position: relative;
+      cursor: crosshair;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.3);
+    }
+
+    .page-wrapper canvas {
+      display: block;
+    }
+
+    .page-wrapper .click-hint {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(0,0,0,0.7);
+      color: #fff;
+      padding: 12px 24px;
+      border-radius: 8px;
+      font-size: 14px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    .page-wrapper:hover .click-hint { opacity: 1; }
+
+    .placed-sig {
+      position: absolute;
+      border: 2px dashed #2563eb;
+      background: rgba(37, 99, 235, 0.05);
+      border-radius: 4px;
+      padding: 4px 8px;
+      cursor: move;
+      user-select: none;
+      z-index: 5;
+    }
+
+    .placed-sig .sig-content {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .placed-sig .sig-drawn { max-height: 48px; }
+
+    .placed-sig .sig-typed {
+      font-family: 'Brush Script MT', 'Dancing Script', cursive;
+      font-size: 28px;
+      color: #1a1a1a;
+      line-height: 1.1;
+    }
+
+    .placed-sig .sig-code {
+      font-family: monospace;
+      font-size: 8px;
+      color: #999;
+      margin-top: 2px;
+    }
+
+    .placed-sig .sig-remove {
+      position: absolute;
+      top: -8px;
+      right: -8px;
+      width: 18px;
+      height: 18px;
+      background: #dc2626;
+      color: #fff;
+      border: none;
+      border-radius: 50%;
+      font-size: 11px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+    }
+
+    .pdf-loading { color: #ccc; font-size: 15px; padding: 40px; }
+
+    /* Bottom panel */
+    .sign-panel {
+      background: #fff;
+      border-top: 1px solid #e0e0e0;
+      flex-shrink: 0;
+      z-index: 10;
+      box-shadow: 0 -4px 12px rgba(0,0,0,0.06);
+    }
+
+    .sign-inner { max-width: 800px; margin: 0 auto; padding: 16px 24px; }
+
+    .panel-step { display: none; }
+    .panel-step.active { display: block; }
+
+    /* Step 1: Create signature */
+    .sig-tabs {
+      display: flex;
+      gap: 0;
+      margin-bottom: 16px;
+      border-bottom: 1px solid #e0e0e0;
+    }
+
+    .sig-tab {
+      padding: 8px 20px;
+      background: none;
+      border: none;
+      font-size: 14px;
+      font-weight: 500;
+      color: #888;
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+      font-family: inherit;
+      transition: all 0.15s;
+    }
+
+    .sig-tab.active { color: #1a1a1a; border-bottom-color: #1a1a1a; }
+
+    .sig-tab-content { display: none; }
+    .sig-tab-content.active { display: block; }
+
+    .draw-area {
+      border: 1px solid #d0d0d0;
+      border-radius: 8px;
+      background: #fff;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    .draw-controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 8px;
+    }
+
+    .type-input {
+      width: 100%;
+      padding: 12px 16px;
+      border: 1px solid #d0d0d0;
+      border-radius: 8px;
+      font-size: 16px;
+      font-family: inherit;
+      outline: none;
+    }
+
+    .type-input:focus { border-color: #1a1a1a; }
+
+    .type-preview {
+      margin-top: 12px;
+      padding: 16px;
+      border: 1px solid #e0e0e0;
+      border-radius: 8px;
+      background: #fafafa;
+      text-align: center;
+      min-height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .type-preview .preview-text {
+      font-family: 'Brush Script MT', 'Dancing Script', cursive;
+      font-size: 36px;
+      color: #1a1a1a;
+    }
+
+    .btn {
+      padding: 10px 24px;
+      background: #1a1a1a;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .btn:hover { background: #333; }
+    .btn:disabled { background: #ccc; cursor: not-allowed; }
+    .btn-sm { padding: 6px 14px; font-size: 13px; }
+    .btn-outline { background: #fff; color: #666; border: 1px solid #d0d0d0; }
+    .btn-outline:hover { background: #f5f5f5; }
+
+    .step-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .step-header h3 { font-size: 15px; }
+    .step-header .step-label { font-size: 12px; color: #888; }
+
+    /* Step 2: Place instruction */
+    .place-instruction {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 4px 0;
+    }
+
+    .place-instruction .sig-preview-small {
+      border: 1px solid #e0e0e0;
+      border-radius: 6px;
+      padding: 6px 12px;
+      background: #fafafa;
+      flex-shrink: 0;
+    }
+
+    .place-instruction .sig-preview-small img { max-height: 32px; }
+    .place-instruction .sig-preview-small .preview-text-small {
+      font-family: 'Brush Script MT', 'Dancing Script', cursive;
+      font-size: 22px;
+    }
+
+    .place-instruction p { font-size: 14px; color: #444; }
+    .place-instruction p strong { color: #1a1a1a; }
+
+    /* Step 3: Confirm */
+    .confirm-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .confirm-row .info { font-size: 13px; color: #666; }
+    .confirm-row .info strong { color: #1a1a1a; }
+    .consent-text { font-size: 11px; color: #aaa; margin-top: 2px; }
+
+    .error-msg {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #dc2626;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-bottom: 12px;
+      display: none;
+    }
+
+    .signed-banner {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 4px 0;
+    }
+
+    .signed-banner .check {
+      width: 40px;
+      height: 40px;
+      background: #22c55e;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .signed-banner .check svg { width: 20px; height: 20px; fill: #fff; }
+    .signed-banner h2 { font-size: 16px; color: #166534; margin-bottom: 2px; }
+    .signed-banner p { color: #15803d; font-size: 13px; }
+
+    @media (max-width: 640px) {
+      .header { padding: 10px 16px; }
+      .sign-inner { padding: 14px 16px; }
+      .confirm-row { flex-direction: column; align-items: flex-start; }
+      .confirm-row .btn { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="logo">Marloo <span>Sign</span></div>
+    <div class="doc-info">
+      <div class="name">{{DOCUMENT_NAME}}</div>
+    </div>
+  </div>
+
+  <div class="pdf-area" id="pdfArea">
+    <div class="pdf-loading" id="pdfLoading">Loading document...</div>
+  </div>
+
+  <div class="sign-panel">
+    <div class="sign-inner">
+      <div id="errorMsg" class="error-msg"></div>
+
+      <!-- Step 1: Create your signature -->
+      <div id="step1" class="panel-step active">
+        <div class="step-header">
+          <h3>Create your signature</h3>
+          <span class="step-label">Step 1 of 3 &middot; {{SIGNER_EMAIL}}</span>
+        </div>
+
+        <div class="sig-tabs">
+          <button class="sig-tab active" onclick="switchTab('draw')">Draw</button>
+          <button class="sig-tab" onclick="switchTab('type')">Type</button>
+        </div>
+
+        <div id="tabDraw" class="sig-tab-content active">
+          <canvas id="drawCanvas" class="draw-area" width="500" height="120"></canvas>
+          <div class="draw-controls">
+            <button class="btn btn-sm btn-outline" onclick="clearDraw()">Clear</button>
+            <button class="btn btn-sm" onclick="adoptSignature('draw')">Adopt Signature</button>
+          </div>
+        </div>
+
+        <div id="tabType" class="sig-tab-content">
+          <input type="text" id="typeInput" class="type-input" placeholder="Type your full name" value="{{SIGNER_NAME}}" oninput="updateTypePreview()">
+          <div class="type-preview">
+            <span class="preview-text" id="typePreview"></span>
+          </div>
+          <div style="text-align: right; margin-top: 8px;">
+            <button class="btn btn-sm" onclick="adoptSignature('type')">Adopt Signature</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 2: Place on document -->
+      <div id="step2" class="panel-step">
+        <div class="step-header">
+          <h3>Place your signature</h3>
+          <span class="step-label">Step 2 of 3 &middot; Click on the document</span>
+        </div>
+        <div class="place-instruction">
+          <div class="sig-preview-small" id="sigPreviewSmall"></div>
+          <div>
+            <p><strong>Click anywhere on the document</strong> to place your signature.</p>
+            <p style="font-size: 12px; color: #888; margin-top: 4px;">You can drag it to reposition after placing.</p>
+          </div>
+          <button class="btn btn-sm btn-outline" onclick="goToStep(1)">Change</button>
+        </div>
+      </div>
+
+      <!-- Step 3: Confirm and sign -->
+      <div id="step3" class="panel-step">
+        <div class="step-header">
+          <h3>Confirm and sign</h3>
+          <span class="step-label">Step 3 of 3</span>
+        </div>
+        <div class="confirm-row">
+          <div class="info">
+            <strong>Ready to sign as {{SIGNER_EMAIL}}</strong>
+            <div class="consent-text">By signing, your signature constitutes your electronic consent and is legally binding.</div>
+          </div>
+          <button class="btn" id="confirmBtn" onclick="submitSignature()">Finish &amp; Sign</button>
+        </div>
+      </div>
+
+      <!-- Signed state -->
+      <div id="signedPanel" class="panel-step">
+        <div class="signed-banner">
+          <div class="check">
+            <svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+          </div>
+          <div>
+            <h2>Document Signed</h2>
+            <p id="signedMessage">This document has been signed successfully.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    var TOKEN = '{{TOKEN}}';
+    var ALREADY_SIGNED = {{ALREADY_SIGNED}};
+    var SIGNED_DATE = '{{SIGNED_DATE}}';
+    var SIGNER_EMAIL = '{{SIGNER_EMAIL}}';
+
+    // Generate a verification code
+    var VERIFY_CODE = 'MS-' + TOKEN.substring(0, 8).toUpperCase();
+
+    var signatureData = null; // { type: 'draw'|'type', data: dataURL|string }
+    var signaturePlaced = false;
+    var placedElement = null;
+    var pageWrappers = [];
+
+    // ======= PDF.js Rendering =======
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    async function renderPdf() {
+      var container = document.getElementById('pdfArea');
+      var loading = document.getElementById('pdfLoading');
+
+      try {
+        var pdf = await pdfjsLib.getDocument('/sign/' + TOKEN + '/document').promise;
+        loading.remove();
+
+        for (var i = 1; i <= pdf.numPages; i++) {
+          var page = await pdf.getPage(i);
+          var scale = 1.5;
+          var viewport = page.getViewport({ scale: scale });
+
+          var wrapper = document.createElement('div');
+          wrapper.className = 'page-wrapper';
+          wrapper.style.width = viewport.width + 'px';
+          wrapper.style.height = viewport.height + 'px';
+          wrapper.dataset.pageNum = i;
+
+          var canvas = document.createElement('canvas');
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+
+          var hint = document.createElement('div');
+          hint.className = 'click-hint';
+          hint.textContent = 'Click to place signature';
+          hint.style.display = 'none';
+
+          wrapper.appendChild(canvas);
+          wrapper.appendChild(hint);
+          container.appendChild(wrapper);
+          pageWrappers.push(wrapper);
+
+          var ctx = canvas.getContext('2d');
+          await page.render({ canvasContext: ctx, viewport: viewport }).promise;
+
+          wrapper.addEventListener('click', onPageClick);
+        }
+      } catch (e) {
+        loading.textContent = 'Failed to load document: ' + e.message;
+      }
+    }
+
+    // ======= Signature Tabs =======
+    function switchTab(tab) {
+      document.querySelectorAll('.sig-tab').forEach(function(t) { t.classList.remove('active'); });
+      document.querySelectorAll('.sig-tab-content').forEach(function(t) { t.classList.remove('active'); });
+
+      if (tab === 'draw') {
+        document.querySelector('.sig-tab:nth-child(1)').classList.add('active');
+        document.getElementById('tabDraw').classList.add('active');
+      } else {
+        document.querySelector('.sig-tab:nth-child(2)').classList.add('active');
+        document.getElementById('tabType').classList.add('active');
+      }
+    }
+
+    // ======= Drawing Signature =======
+    var drawCanvas = document.getElementById('drawCanvas');
+    var drawCtx = drawCanvas.getContext('2d');
+    var isDrawing = false;
+    var hasDrawn = false;
+
+    drawCtx.strokeStyle = '#1a1a1a';
+    drawCtx.lineWidth = 2.5;
+    drawCtx.lineCap = 'round';
+    drawCtx.lineJoin = 'round';
+
+    function getDrawPos(e) {
+      var rect = drawCanvas.getBoundingClientRect();
+      var x = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+      var y = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+      return { x: x * (drawCanvas.width / rect.width), y: y * (drawCanvas.height / rect.height) };
+    }
+
+    drawCanvas.addEventListener('mousedown', function(e) { isDrawing = true; hasDrawn = true; var p = getDrawPos(e); drawCtx.beginPath(); drawCtx.moveTo(p.x, p.y); });
+    drawCanvas.addEventListener('mousemove', function(e) { if (!isDrawing) return; var p = getDrawPos(e); drawCtx.lineTo(p.x, p.y); drawCtx.stroke(); });
+    drawCanvas.addEventListener('mouseup', function() { isDrawing = false; });
+    drawCanvas.addEventListener('mouseleave', function() { isDrawing = false; });
+
+    drawCanvas.addEventListener('touchstart', function(e) { e.preventDefault(); isDrawing = true; hasDrawn = true; var p = getDrawPos(e); drawCtx.beginPath(); drawCtx.moveTo(p.x, p.y); }, { passive: false });
+    drawCanvas.addEventListener('touchmove', function(e) { e.preventDefault(); if (!isDrawing) return; var p = getDrawPos(e); drawCtx.lineTo(p.x, p.y); drawCtx.stroke(); }, { passive: false });
+    drawCanvas.addEventListener('touchend', function() { isDrawing = false; });
+
+    function clearDraw() {
+      drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+      hasDrawn = false;
+    }
+
+    // ======= Type Signature =======
+    function updateTypePreview() {
+      var val = document.getElementById('typeInput').value;
+      document.getElementById('typePreview').textContent = val || '';
+    }
+    updateTypePreview();
+
+    // ======= Adopt Signature =======
+    function adoptSignature(type) {
+      if (type === 'draw') {
+        if (!hasDrawn) { showError('Please draw your signature first.'); return; }
+        signatureData = { type: 'draw', data: drawCanvas.toDataURL('image/png') };
+      } else {
+        var text = document.getElementById('typeInput').value.trim();
+        if (!text) { showError('Please type your name.'); return; }
+        signatureData = { type: 'type', data: text };
+      }
+
+      hideError();
+      updateSigPreviews();
+      goToStep(2);
+      enablePageClicking();
+    }
+
+    function updateSigPreviews() {
+      var small = document.getElementById('sigPreviewSmall');
+      if (signatureData.type === 'draw') {
+        small.innerHTML = '<img src="' + signatureData.data + '" style="max-height:32px;">';
+      } else {
+        small.innerHTML = '<span class="preview-text-small">' + escapeHtml(signatureData.data) + '</span>';
+      }
+    }
+
+    // ======= Page Clicking (Place Signature) =======
+    function enablePageClicking() {
+      pageWrappers.forEach(function(w) {
+        w.querySelectorAll('.click-hint').forEach(function(h) { h.style.display = 'block'; });
+        w.style.cursor = 'crosshair';
+      });
+    }
+
+    function disablePageClicking() {
+      pageWrappers.forEach(function(w) {
+        w.querySelectorAll('.click-hint').forEach(function(h) { h.style.display = 'none'; });
+        w.style.cursor = 'default';
+      });
+    }
+
+    function onPageClick(e) {
+      if (!signatureData || signaturePlaced) return;
+
+      var wrapper = e.currentTarget;
+      var rect = wrapper.getBoundingClientRect();
+      var x = e.clientX - rect.left;
+      var y = e.clientY - rect.top;
+
+      placeSignature(wrapper, x, y);
+    }
+
+    function placeSignature(wrapper, x, y) {
+      if (placedElement) placedElement.remove();
+
+      var sig = document.createElement('div');
+      sig.className = 'placed-sig';
+      sig.style.left = (x - 20) + 'px';
+      sig.style.top = (y - 20) + 'px';
+
+      var content = '<div class="sig-content">';
+      if (signatureData.type === 'draw') {
+        content += '<img class="sig-drawn" src="' + signatureData.data + '">';
+      } else {
+        content += '<span class="sig-typed">' + escapeHtml(signatureData.data) + '</span>';
+      }
+      content += '<span class="sig-code">' + VERIFY_CODE + '</span>';
+      content += '</div>';
+      content += '<button class="sig-remove" onclick="removeSignature(event)">&times;</button>';
+      sig.innerHTML = content;
+
+      wrapper.appendChild(sig);
+      placedElement = sig;
+      signaturePlaced = true;
+
+      disablePageClicking();
+      goToStep(3);
+
+      // Make draggable
+      makeDraggable(sig, wrapper);
+    }
+
+    function removeSignature(e) {
+      e.stopPropagation();
+      if (placedElement) placedElement.remove();
+      placedElement = null;
+      signaturePlaced = false;
+      goToStep(2);
+      enablePageClicking();
+    }
+
+    function makeDraggable(el, container) {
+      var isDragging = false;
+      var offsetX, offsetY;
+
+      el.addEventListener('mousedown', function(e) {
+        if (e.target.classList.contains('sig-remove')) return;
+        isDragging = true;
+        offsetX = e.clientX - el.offsetLeft;
+        offsetY = e.clientY - el.offsetTop;
+        e.preventDefault();
+      });
+
+      document.addEventListener('mousemove', function(e) {
+        if (!isDragging) return;
+        var newX = e.clientX - offsetX;
+        var newY = e.clientY - offsetY;
+        newX = Math.max(0, Math.min(newX, container.offsetWidth - el.offsetWidth));
+        newY = Math.max(0, Math.min(newY, container.offsetHeight - el.offsetHeight));
+        el.style.left = newX + 'px';
+        el.style.top = newY + 'px';
+      });
+
+      document.addEventListener('mouseup', function() { isDragging = false; });
+    }
+
+    // ======= Steps =======
+    function goToStep(n) {
+      document.querySelectorAll('.panel-step').forEach(function(s) { s.classList.remove('active'); });
+      var el = document.getElementById('step' + n);
+      if (el) el.classList.add('active');
+    }
+
+    // ======= Submit =======
+    async function submitSignature() {
+      var btn = document.getElementById('confirmBtn');
+      btn.disabled = true;
+      btn.textContent = 'Signing...';
+      hideError();
+
+      var sigName = signatureData.type === 'type'
+        ? signatureData.data
+        : (document.getElementById('typeInput').value.trim() || SIGNER_EMAIL);
+
+      try {
+        var response = await fetch('/sign/' + TOKEN + '/sign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: sigName })
+        });
+
+        if (!response.ok) throw new Error('Failed to sign document.');
+
+        // Lock the placed signature
+        if (placedElement) {
+          placedElement.querySelector('.sig-remove').remove();
+          placedElement.style.borderColor = '#22c55e';
+          placedElement.style.background = 'rgba(34,197,94,0.05)';
+          placedElement.style.cursor = 'default';
+        }
+
+        goToStep(0); // hide all steps
+        document.getElementById('signedPanel').classList.add('active');
+      } catch (e) {
+        showError(e.message || 'Something went wrong.');
+        btn.disabled = false;
+        btn.textContent = 'Finish & Sign';
+      }
+    }
+
+    // ======= Helpers =======
+    function showError(msg) {
+      var el = document.getElementById('errorMsg');
+      el.textContent = msg;
+      el.style.display = 'block';
+    }
+
+    function hideError() { document.getElementById('errorMsg').style.display = 'none'; }
+
+    function escapeHtml(s) {
+      var d = document.createElement('div');
+      d.textContent = s;
+      return d.innerHTML;
+    }
+
+    async function markAsViewed() {
+      try { await fetch('/sign/' + TOKEN + '/view', { method: 'POST' }); } catch(e) {}
+    }
+
+    // ======= Init =======
+    if (ALREADY_SIGNED) {
+      document.querySelectorAll('.panel-step').forEach(function(s) { s.classList.remove('active'); });
+      document.getElementById('signedPanel').classList.add('active');
+      if (SIGNED_DATE) {
+        document.getElementById('signedMessage').textContent = 'This document was signed on ' + SIGNED_DATE + '.';
+      }
+    } else {
+      markAsViewed();
+    }
+
+    renderPdf();
+  </script>
+</body>
+</html>
