@@ -419,9 +419,14 @@
     // Generate a verification code
     var VERIFY_CODE = 'MS-' + TOKEN.substring(0, 8).toUpperCase();
 
-    var signatureData = null; // { type: 'draw'|'type', data: dataURL|string }
+    var signatureData = null; // { type: 'draw'|'type', data: text, image: dataURL }
     var signaturePlaced = false;
     var placedElement = null;
+    var placedPageNumber = null;
+    var placedX = 0;
+    var placedY = 0;
+    var placedWrapperWidth = 0;
+    var placedWrapperHeight = 0;
     var pageWrappers = [];
 
     // ======= PDF.js Rendering =======
@@ -524,14 +529,26 @@
     updateTypePreview();
 
     // ======= Adopt Signature =======
+    function renderTypedSignatureToImage(text) {
+      var c = document.createElement('canvas');
+      c.width = 500; c.height = 120;
+      var ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.font = '48px "Brush Script MT", "Dancing Script", cursive';
+      ctx.fillStyle = '#1a1a1a';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 16, 60);
+      return c.toDataURL('image/png');
+    }
+
     function adoptSignature(type) {
       if (type === 'draw') {
         if (!hasDrawn) { showError('Please draw your signature first.'); return; }
-        signatureData = { type: 'draw', data: drawCanvas.toDataURL('image/png') };
+        signatureData = { type: 'draw', data: '', image: drawCanvas.toDataURL('image/png') };
       } else {
         var text = document.getElementById('typeInput').value.trim();
         if (!text) { showError('Please type your name.'); return; }
-        signatureData = { type: 'type', data: text };
+        signatureData = { type: 'type', data: text, image: renderTypedSignatureToImage(text) };
       }
 
       hideError();
@@ -542,11 +559,7 @@
 
     function updateSigPreviews() {
       var small = document.getElementById('sigPreviewSmall');
-      if (signatureData.type === 'draw') {
-        small.innerHTML = '<img src="' + signatureData.data + '" style="max-height:32px;">';
-      } else {
-        small.innerHTML = '<span class="preview-text-small">' + escapeHtml(signatureData.data) + '</span>';
-      }
+      small.innerHTML = '<img src="' + signatureData.image + '" style="max-height:32px;">';
     }
 
     // ======= Page Clicking (Place Signature) =======
@@ -578,17 +591,20 @@
     function placeSignature(wrapper, x, y) {
       if (placedElement) placedElement.remove();
 
+      // Track position for PDF stamping
+      placedPageNumber = parseInt(wrapper.dataset.pageNum);
+      placedX = x - 20;
+      placedY = y - 20;
+      placedWrapperWidth = wrapper.offsetWidth;
+      placedWrapperHeight = wrapper.offsetHeight;
+
       var sig = document.createElement('div');
       sig.className = 'placed-sig';
-      sig.style.left = (x - 20) + 'px';
-      sig.style.top = (y - 20) + 'px';
+      sig.style.left = placedX + 'px';
+      sig.style.top = placedY + 'px';
 
       var content = '<div class="sig-content">';
-      if (signatureData.type === 'draw') {
-        content += '<img class="sig-drawn" src="' + signatureData.data + '">';
-      } else {
-        content += '<span class="sig-typed">' + escapeHtml(signatureData.data) + '</span>';
-      }
+      content += '<img class="sig-drawn" src="' + signatureData.image + '">';
       content += '<span class="sig-code">' + VERIFY_CODE + '</span>';
       content += '</div>';
       content += '<button class="sig-remove" onclick="removeSignature(event)">&times;</button>';
@@ -601,7 +617,7 @@
       disablePageClicking();
       goToStep(3);
 
-      // Make draggable
+      // Make draggable (updates position tracking)
       makeDraggable(sig, wrapper);
     }
 
@@ -634,6 +650,9 @@
         newY = Math.max(0, Math.min(newY, container.offsetHeight - el.offsetHeight));
         el.style.left = newX + 'px';
         el.style.top = newY + 'px';
+        // Update tracked position
+        placedX = newX;
+        placedY = newY;
       });
 
       document.addEventListener('mouseup', function() { isDragging = false; });
@@ -661,7 +680,15 @@
         var response = await fetch('/sign/' + TOKEN + '/sign', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: sigName })
+          body: JSON.stringify({
+            name: sigName,
+            signatureImage: signatureData.image,
+            pageNumber: placedPageNumber,
+            x: placedX,
+            y: placedY,
+            wrapperWidth: placedWrapperWidth,
+            wrapperHeight: placedWrapperHeight
+          })
         });
 
         if (!response.ok) throw new Error('Failed to sign document.');

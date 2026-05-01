@@ -184,6 +184,9 @@
           actionsHtml = '<button class="btn btn-sm" onclick="sendRequest(' + r.id + ', this)">Send</button>';
         } else {
           actionsHtml = '<button class="btn btn-sm btn-outline" onclick="showLinks(' + r.id + ', this)">Show Links</button>';
+          if (r.signed_file_name) {
+            actionsHtml += ' <a class="btn btn-sm" href="/api/requests/' + r.id + '/signed" style="text-decoration:none;display:inline-block;margin-top:4px;background:#16a34a;">Download Signed PDF</a>';
+          }
         }
 
         html += '<tr>';

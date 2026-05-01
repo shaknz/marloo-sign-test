@@ -1,3 +1,8 @@
 node_modules
 uploads/
 *.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+.DS_Store
